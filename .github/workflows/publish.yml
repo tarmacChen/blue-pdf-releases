@@ -1,0 +1,38 @@
+# Turns a pushed incoming/v<version> branch (DMG, signed appcast.xml, notes.md) into a GitHub Release, then deletes the branch.
+# Only Blue PDF's release workflow pushes those, with this repo's deploy key.
+name: Publish
+
+on:
+  push:
+    branches: ["incoming/v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the release
+        run: |
+          TAG="${BRANCH#incoming/}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected branch $BRANCH"; exit 1; }
+          test -s bluepdf-macos-universal.dmg && test -s appcast.xml && test -s notes.md
+          # Left over from an attempt that failed half-way; a published release is never replaced.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --yes
+          fi
+          # Draft until both files are up, so the feed never points at a missing DMG.
+          gh release create "$TAG" --draft --target main --title "Blue PDF ${TAG#v}" --notes-file notes.md \
+            bluepdf-macos-universal.dmg appcast.xml
+          gh release edit "$TAG" --draft=false --latest
+      - name: Delete the branch
+        run: git push origin --delete "$BRANCH"
